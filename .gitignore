@@ -2,6 +2,7 @@
 *.jks
 *.env
 gradle.properties
+!system/android/gradle.properties
 local.properties
 .gradle/
 build/
