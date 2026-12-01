@@ -20,7 +20,10 @@ jobs:
         with:
           gradle-version: '8.13'
       - name: Instalar SDK Android
-        run: yes | sdkmanager --licenses >/dev/null && sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: |
+          SDK_MANAGER=/usr/local/lib/android/sdk/cmdline-tools/16.0/bin/sdkmanager
+          yes | "$SDK_MANAGER" --licenses >/dev/null || true
+          "$SDK_MANAGER" 'platforms;android-35' 'build-tools;35.0.0'
       - name: Compilar somente APK de teste sem backend configurado
         working-directory: system/android
         run: gradle :app:assembleDebug -PrbApiBase=https://example.invalid
