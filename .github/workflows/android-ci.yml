@@ -1,5 +1,11 @@
 name: Verificar Android
 on:
+  push:
+    branches:
+      - codex/rb-entregas-foundation
+    paths:
+      - 'system/android/**'
+      - '.github/workflows/android-ci.yml'
   pull_request:
     paths:
       - 'system/android/**'
