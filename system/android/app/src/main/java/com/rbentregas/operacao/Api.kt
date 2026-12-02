@@ -14,17 +14,18 @@ import javax.crypto.spec.GCMParameterSpec
 
 class Api(private val context:Context) {
  private val prefs=context.getSharedPreferences("rb_secure",Context.MODE_PRIVATE)
- fun storeToken(value:String){
+ fun storeToken(value:String,userId:String){
   val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
   if(!store.containsAlias("rb_token")){val gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");gen.init(KeyGenParameterSpec.Builder("rb_token",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());gen.generateKey()}
   val key=store.getKey("rb_token",null);val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key)
-  prefs.edit().putString("iv",Base64.encodeToString(cipher.iv,Base64.NO_WRAP)).putString("token",Base64.encodeToString(cipher.doFinal(value.toByteArray()),Base64.NO_WRAP)).apply()
+  if(!prefs.edit().putString("iv",Base64.encodeToString(cipher.iv,Base64.NO_WRAP)).putString("token",Base64.encodeToString(cipher.doFinal(value.toByteArray()),Base64.NO_WRAP)).putString("owner_id",userId).commit())error("Não foi possível proteger a sessão")
  }
  fun token():String? = try{
   val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) };val key=store.getKey("rb_token",null)
   val iv=Base64.decode(prefs.getString("iv",null),Base64.NO_WRAP);val bytes=Base64.decode(prefs.getString("token",null),Base64.NO_WRAP)
   val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,iv));String(cipher.doFinal(bytes))
  }catch(_:Exception){null}
+ fun ownerId():String?=if(token()!=null)prefs.getString("owner_id",null) else null
  fun logout(){prefs.edit().clear().apply()}
  fun request(path:String,method:String="GET",payload:JSONObject?=null):JSONObject{
   if(BuildConfig.API_BASE.endsWith(".invalid"))throw IllegalStateException("Servidor da RB ainda não configurado")

@@ -1,4 +1,4 @@
-# Situação verificada em 1º de dezembro de 2026
+# Situação verificada em 2 de dezembro de 2026
 
 | Área | Entregue neste branch | Pendência antes de uso real |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 | GPS | Serviço Android de localização em primeiro plano, endpoint durante jornada e última posição administrativa | Testar tela bloqueada e versões Android; mapa; prazo de retenção configurado |
 | Financeiro | Receita por serviço concluído, despesas manuais, pago separado de registrado | Marcar pagamentos, salários e fechamento mensal |
 | Mensagens | Mensagens no banco consultáveis no painel | Notificação sonora, push, confirmação de leitura e socorro |
-| Offline | — | Fila criptografada, reenvio e resolução de conflitos; requer implementação |
+| Offline | Código Android para cache criptografado da rota consultada, comprovantes e insucessos em fila, reenvio com WorkManager e identificação de pendências | Compilar e testar em dispositivo; resolução de conflitos, coleta offline, scanner offline e duração da sessão |
 | Site | Página institucional pronta em HTML/CSS, download honestamente indisponível | Contato confirmado, publicação autorizada, APK assinado |
 | Android | Código fonte Kotlin nativo | SDK/Gradle ausentes aqui; compilação, assinatura e testes físicos |
 
