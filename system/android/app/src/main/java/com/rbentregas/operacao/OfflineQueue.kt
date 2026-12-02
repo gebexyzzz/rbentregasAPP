@@ -82,6 +82,7 @@ class OfflineQueue(private val context:Context) {
     try{
      when(event.getString("kind")){
       "failure"->api.request("/attempts/failure","POST",event.getJSONObject("payload"))
+      "shift_end"->api.request("/shifts/end","POST",JSONObject())
       "success"->{val parts=event.getJSONObject("parts");val fields=mutableMapOf<String,String>();for(name in arrayOf("event_id","service_id","receiver","relation","lat","lon"))if(parts.has(name))fields[name]=parts.getString(name)
        api.multipart("/attempts/success",fields,Base64.decode(event.getString("photo"),Base64.NO_WRAP),Base64.decode(event.getString("signature"),Base64.NO_WRAP))}
       else->return null
