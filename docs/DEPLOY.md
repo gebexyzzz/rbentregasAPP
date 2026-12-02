@@ -2,7 +2,7 @@
 
 ## Pré-requisitos
 
-Cloudflare com permissão de Workers, D1, R2 privado e ativos estáticos; API Google Maps Platform somente após aprovação de faturamento; Android Studio com SDK 35; domínio HTTPS; pessoa responsável por administrar acessos. Não copie chaves para o Git.
+Cloudflare com permissão de Workers, D1, R2 privado e ativos estáticos; API Google Maps Platform somente após aprovação de faturamento; Android Studio com SDK 36; domínio HTTPS; pessoa responsável por administrar acessos. Não copie chaves para o Git.
 
 Na conta conectada, a leitura de buckets R2 retornou a exigência de habilitar R2 pelo painel. O único D1 encontrado tem nome de outro projeto e **não deve ser reutilizado**. Não foi feita criação remota.
 
