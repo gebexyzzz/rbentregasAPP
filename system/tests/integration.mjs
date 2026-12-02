@@ -13,6 +13,9 @@ test('first admin, permission isolation and finance idempotency',async()=>{
  let d2=await call(env,post('/staff',{username:'driver2',display_name:'Bia Teste',role:'driver',password:'long-example-password'},{authorization:`Bearer ${admin}`}));assert.equal(d2.status,201);
  const driver=(await call(env,post('/login',{username:'driver1',password:'long-example-password'},{'x-rb-client':'android'}))).data.token;
  const driver2=(await call(env,post('/login',{username:'driver2',password:'long-example-password'},{'x-rb-client':'android'}))).data.token;
+ assert.equal((await call(env,post('/messages',{body:'Preciso de ajuda'},{authorization:`Bearer ${driver}`}))).status,201);
+ assert.equal((await call(env,new Request('https://test.example/api/messages',{headers:{authorization:`Bearer ${driver2}`}}))).data.items.length,0);
+ assert.equal((await call(env,new Request('https://test.example/api/messages',{headers:{authorization:`Bearer ${admin}`}}))).data.items[0].body,'Preciso de ajuda');
  assert.equal((await call(env,new Request('https://test.example/api/staff',{headers:{authorization:`Bearer ${driver}`}}))).status,403);
  // Coordinates are confirmed by an administrator here; no geocoder or paid service is activated.
  const sid=crypto.randomUUID(),date=new Date().toISOString();raw.prepare("INSERT INTO services(id,company_id,driver_id,kind,recipient,delivery_address,delivery_lat,delivery_lon,status,price_cents,created_at,updated_at) VALUES (?,'boticario',?,'delivery','Ana Teste','Rua Exemplo 123',-25.5,-49.2,'in_route',1000,?,?)").run(sid,d1.data.id,date,date);
