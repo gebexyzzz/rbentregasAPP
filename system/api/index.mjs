@@ -79,6 +79,7 @@ async function route(req,env){
  if(p==='/api/services'&&m==='GET'){
   let rows=user.role==='admin'?(await sql(db,'SELECT s.*,c.name company_name FROM services s JOIN companies c ON c.id=s.company_id ORDER BY s.created_at DESC LIMIT 200').all()).results:
    user.role==='driver'?(await sql(db,'SELECT s.id,s.company_id,s.driver_id,s.kind,s.recipient,s.pickup_address,s.pickup_lat,s.pickup_lon,s.delivery_address,s.delivery_lat,s.delivery_lon,s.description,s.volumes,s.deadline,s.priority,s.status,s.created_at,s.updated_at,s.version,c.name company_name FROM services s JOIN companies c ON c.id=s.company_id WHERE s.driver_id=? ORDER BY s.created_at DESC LIMIT 200',user.id).all()).results:[];
+  if(user.role==='driver')rows=rows.map(s=>s.kind==='pickup_delivery'&&s.status!=='picked_up'&&!['delivered','failed','returned'].includes(s.status)?{...s,delivery_address:null,delivery_lat:null,delivery_lon:null}:s);
   return json({items:rows});
  }
  if(p==='/api/services'&&m==='POST'){
@@ -107,10 +108,10 @@ async function route(req,env){
  }
  if(p==='/api/scan'&&m==='POST'){
   if(!allow(user,'driver'))return fail('Sem permissão',403);const v=await body(req);if(!requireText(v.ocr_text,3000)||!requireText(v.event_id,100))return fail('Leitura inválida');
+  const previous=await sql(db,'SELECT service_id FROM scan_events WHERE event_id=? AND driver_id=?',v.event_id,user.id).first();if(previous)return json({id:previous.service_id,duplicate:true});
   const parsed=parseLabel(v.ocr_text);if(!parsed.ok)return fail(parsed.reason,422);
   if(!env.GOOGLE_MAPS_KEY)return fail('Geocodificação indisponível; envie para conferência administrativa',503);
   const location=await geocode(parsed.address,env);if(!location)return fail('NÃO IDENTIFICADO. Tente novamente.',422);
-  const previous=await sql(db,'SELECT service_id FROM scan_events WHERE event_id=? AND driver_id=?',v.event_id,user.id).first();if(previous)return json({id:previous.service_id,duplicate:true});
   let barcodeHash=null;if(requireText(v.barcode,120)){if(!env.BARCODE_SECRET)return fail('Deduplicação ainda não configurada',503);const key=await crypto.subtle.importKey('raw',enc.encode(env.BARCODE_SECRET),'HMAC',false,['sign']);barcodeHash=hex(await crypto.subtle.sign('HMAC',key,enc.encode(v.barcode)))}
   if(barcodeHash){const old=await sql(db,'SELECT id,driver_id FROM services WHERE barcode_hash=?',barcodeHash).first();if(old)return fail(old.driver_id===user.id?'Caixa já registrada':'Caixa registrada para outro funcionário',409)}
   const sid=id(),time=now();await db.batch([sql(db,"INSERT INTO services(id,company_id,driver_id,kind,recipient,delivery_address,delivery_lat,delivery_lon,volumes,barcode_hash,status,price_cents,created_at,updated_at,created_by) VALUES (?,'boticario',?,'delivery',?,?,?,?,?,?, 'ready',1000,?,?,?)",sid,user.id,parsed.recipient,location.address,location.lat,location.lon,1,barcodeHash,time,time,user.id),sql(db,'INSERT INTO scan_events VALUES (?,?,?)',v.event_id,sid,user.id),audit(db,user.id,'label_scanned',sid)]);
@@ -120,7 +121,7 @@ async function route(req,env){
   if(!allow(user,'driver'))return fail('Sem permissão',403);const v=await body(req);
   const shift=await sql(db,'SELECT id FROM shifts WHERE driver_id=? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1',user.id).first();if(!shift)return fail('Inicie o expediente',409);
   const start={lat:Number(v.lat),lon:Number(v.lon)};if(!validCoords(start.lat,start.lon))return fail('Local inicial não disponível');
-  const services=(await sql(db,"SELECT id,kind,pickup_lat,pickup_lon,delivery_lat,delivery_lon,priority FROM services WHERE driver_id=? AND status='ready' ORDER BY created_at LIMIT 25",user.id).all()).results;
+  const services=(await sql(db,"SELECT id,kind,pickup_lat,pickup_lon,delivery_lat,delivery_lon,priority FROM services WHERE driver_id=? AND status='ready' ORDER BY created_at",user.id).all()).results;
   if(services.length>24)return fail('Mais de 24 serviços: é necessário particionar a rota',409);
   if(!services.length)return fail('Nenhuma parada pronta',409);
   const stops=[];for(const s of services){if(s.kind!=='delivery'&&validCoords(s.pickup_lat,s.pickup_lon))stops.push({serviceId:s.id,kind:'pickup',lat:s.pickup_lat,lon:s.pickup_lon,priority:s.priority});if(s.kind!=='pickup'&&validCoords(s.delivery_lat,s.delivery_lon))stops.push({serviceId:s.id,kind:'delivery',lat:s.delivery_lat,lon:s.delivery_lon,priority:s.priority})}
@@ -129,10 +130,11 @@ async function route(req,env){
   const matrix=await roadMatrix(stops,start,env),order=optimizeStops(stops,matrix),rid=id(),time=now();let at=0,total=0;
   for(const index of order){total+=matrix[at][index+1];at=index+1}
   await db.batch([sql(db,'INSERT INTO routes(id,driver_id,created_at,duration_s,matrix_provider) VALUES (?,?,?,?,?)',rid,user.id,time,Math.round(total),'google_routes'),...order.map((ix,i)=>{const s=stops[ix];return sql(db,"INSERT INTO stops(id,route_id,service_id,sequence,kind,lat,lon) VALUES (?,?,?,?,?,?,?)",id(),rid,s.serviceId,i+1,s.kind,s.lat,s.lon)}),...services.map(s=>sql(db,"UPDATE services SET status='in_route',updated_at=? WHERE id=? AND driver_id=? AND status='ready'",time,s.id,user.id)),audit(db,user.id,'route_generated',rid)]);
-  return json({id:rid,stops:order.map(i=>stops[i]),duration_s:Math.round(total)},201);
+  return json({id:rid,stops:order.map(i=>{const stop=stops[i],service=services.find(s=>s.id===stop.serviceId);return stop.kind==='delivery'&&service.kind==='pickup_delivery'?{serviceId:stop.serviceId,kind:'delivery',locked:true}:stop}),duration_s:Math.round(total)},201);
  }
  if(p==='/api/routes'&&m==='GET'){
-  const items=(await sql(db,`SELECT st.id,st.route_id,st.service_id,st.sequence,st.kind,st.lat,st.lon,st.status,s.recipient,s.pickup_address,s.delivery_address,c.name company_name FROM stops st JOIN routes r ON r.id=st.route_id JOIN services s ON s.id=st.service_id JOIN companies c ON c.id=s.company_id WHERE r.driver_id=? AND r.status='ready' ORDER BY r.created_at DESC,st.sequence LIMIT 200`,user.id).all()).results;return json({items});
+  const items=(await sql(db,`SELECT st.id,st.route_id,st.service_id,st.sequence,st.kind,st.lat,st.lon,st.status,s.recipient,s.pickup_address,s.delivery_address,s.kind service_kind,s.status service_status,c.name company_name FROM stops st JOIN routes r ON r.id=st.route_id JOIN services s ON s.id=st.service_id JOIN companies c ON c.id=s.company_id WHERE r.driver_id=? AND r.status='ready' ORDER BY r.created_at DESC,st.sequence LIMIT 200`,user.id).all()).results;
+  return json({items:items.map(s=>s.kind==='delivery'&&s.service_kind==='pickup_delivery'&&s.service_status==='in_route'?{...s,lat:null,lon:null,delivery_address:null,locked:true}:s)});
  }
  if(p==='/api/shifts/start'&&m==='POST'){if(!allow(user,'driver'))return fail('Sem permissão',403);const active=await sql(db,'SELECT id FROM shifts WHERE driver_id=? AND ended_at IS NULL',user.id).first();if(active)return json({id:active.id});const sid=id();await sql(db,'INSERT INTO shifts(id,driver_id,started_at) VALUES (?,?,?)',sid,user.id,now()).run();return json({id:sid},201)}
  if(p==='/api/shifts/end'&&m==='POST'){if(!allow(user,'driver'))return fail('Sem permissão',403);await sql(db,'UPDATE shifts SET ended_at=? WHERE driver_id=? AND ended_at IS NULL',now(),user.id).run();return json({ok:true})}
