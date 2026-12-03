@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | Identidade | Site/painel amarelo e preto com logo original | Revisão visual em dispositivos variados |
 | Banco | 18 tabelas e cinco empresas cadastradas por migration | Criar D1 remoto, executar migration e testar recuperação |
-| Acesso | PBKDF2, sessão individual, admin/entregador, tentativas de login limitadas, filtro no backend | Reset de senha, expiração/revogação administrada, testar CPU no Workers Free |
+| Acesso | PBKDF2, sessão individual, admin/entregador, PIN individual de 8 números para funcionários, tentativas limitadas por conta e origem, filtro no backend | Reset de PIN, expiração/revogação administrada, testar CPU no Workers Free |
 | Serviços | Cadastro, atribuição individual, confirmação administrativa de coordenadas, reatribuição auditada | Tela de reatribuição; valores para múltiplos volumes; empresas adicionais |
 | Scanner | CameraX, ML Kit local, envio de campos filtrados, confirmação por geocodificação e sinalização de falha | Teste com etiquetas anonimizadas; orientação/perspectiva; conferência de caixa ilegível; volume múltiplo |
 | Rotas | Matriz Google Routes por vias, até 24 paradas por cálculo e precedência coleta/entrega | Credencial e faturamento aprovados, particionar rotas maiores, recálculo de pendentes, trânsito e ETA |

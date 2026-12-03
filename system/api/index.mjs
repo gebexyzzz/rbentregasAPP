@@ -58,22 +58,35 @@ async function route(req,env){
  }
  if(p==='/api/login'&&m==='POST'){
   const input=await body(req);if(!requireText(input.username,80)||!requireText(input.password,200))return fail('Acesso inválido',401);
-  const throttle=await digest((req.headers.get('cf-connecting-ip')||'unknown')+':'+input.username.toLowerCase());const rate=await sql(db,'SELECT attempts,until_at FROM login_throttle WHERE key_hash=?',throttle).first();if(rate&&rate.until_at>now()&&rate.attempts>=5)return fail('Muitas tentativas. Tente mais tarde.',429);
+  const throttle=await digest((req.headers.get('cf-connecting-ip')||'unknown')+':'+input.username.toLowerCase());const accountThrottle=await digest('account:'+input.username.toLowerCase());
+  const [rate,accountRate]=await Promise.all([sql(db,'SELECT attempts,until_at FROM login_throttle WHERE key_hash=?',throttle).first(),sql(db,'SELECT attempts,until_at FROM login_throttle WHERE key_hash=?',accountThrottle).first()]);
+  if([rate,accountRate].some(x=>x&&x.until_at>now()&&x.attempts>=5))return fail('Muitas tentativas. Tente mais tarde.',429);
   const row=await sql(db,'SELECT * FROM users WHERE username=? AND active=1',input.username).first();
-  if(!row||!equal(await passHash(input.password,row.salt),row.password_hash)){const until=rate?.until_at>now()?rate.until_at:new Date(Date.now()+15*60000).toISOString();await sql(db,'INSERT INTO login_throttle(key_hash,attempts,until_at) VALUES (?,?,?) ON CONFLICT(key_hash) DO UPDATE SET attempts=?,until_at=?',throttle,rate?.until_at>now()?rate.attempts+1:1,until,rate?.until_at>now()?rate.attempts+1:1,until).run();return fail('Acesso inválido',401)}
-  await sql(db,'DELETE FROM login_throttle WHERE key_hash=?',throttle).run();
+  if(!row||!equal(await passHash(input.password,row.salt),row.password_hash)){for(const [key,x] of [[throttle,rate],[accountThrottle,accountRate]]){const active=x?.until_at>now(),until=active?x.until_at:new Date(Date.now()+15*60000).toISOString(),attempts=active?x.attempts+1:1;await sql(db,'INSERT INTO login_throttle(key_hash,attempts,until_at) VALUES (?,?,?) ON CONFLICT(key_hash) DO UPDATE SET attempts=?,until_at=?',key,attempts,until,attempts,until).run()}return fail('Acesso inválido',401)}
+  await db.batch([sql(db,'DELETE FROM login_throttle WHERE key_hash=?',throttle),sql(db,'DELETE FROM login_throttle WHERE key_hash=?',accountThrottle)]);
   const token=`${id()}${id()}`,sid=id();await sql(db,'INSERT INTO sessions VALUES (?,?,?,?,?)',sid,row.id,await digest(token),new Date(Date.now()+43200000).toISOString(),now()).run();
   return json({user:{id:row.id,name:row.display_name,role:row.role},...(req.headers.get('x-rb-client')==='android'?{token}: {})},200,cookie(req,token));
  }
  const user=await actor(req,db);if(!user)return fail('Sessão necessária',401);
  if(p==='/api/me'&&m==='GET')return json({user});
+ if(p==='/api/app/release'&&m==='GET'){
+  if(!allow(user,'admin','driver','base'))return fail('Sem permissão',403);
+  const object=env.APK_PRIVATE?await env.APK_PRIVATE.head('android/rb-entregas.apk'):null;
+  return json(object?{available:true,version:object.customMetadata?.version||'Versão não informada',size_bytes:object.size}:{available:false});
+ }
+ if(p==='/api/app/download'&&m==='GET'){
+  if(!allow(user,'admin','driver','base'))return fail('Sem permissão',403);
+  const object=env.APK_PRIVATE?await env.APK_PRIVATE.get('android/rb-entregas.apk'):null;
+  if(!object)return fail('APK ainda não disponível',404);
+  return new Response(object.body,{headers:{'content-type':'application/vnd.android.package-archive','content-disposition':'attachment; filename="RB-Entregas.apk"','cache-control':'private, no-store','x-content-type-options':'nosniff','content-length':String(object.size)}});
+ }
  if(p==='/api/logout'&&m==='POST'){const token=authHeader(req);await sql(db,'DELETE FROM sessions WHERE token_hash=?',await digest(token)).run();return json({ok:true},200,{'set-cookie':'rb_session=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/api'})}
  if(p==='/api/companies'&&m==='GET')return json({items:(user.role==='admin'?(await sql(db,'SELECT id,name,operation FROM companies WHERE active=1 ORDER BY name').all()).results:(await sql(db,'SELECT c.id,c.name,c.operation FROM companies c WHERE c.active=1 AND EXISTS (SELECT 1 FROM services s WHERE s.company_id=c.id AND s.driver_id=?) ORDER BY c.name',user.id).all()).results)});
  if(p==='/api/companies/megatech/location'&&m==='POST'){if(!allow(user,'admin'))return fail('Sem permissão',403);const v=await body(req);if(!validCoords(v.lat,v.lon))return fail('Coordenadas inválidas');await db.batch([sql(db,"UPDATE companies SET fixed_lat=?,fixed_lon=? WHERE id='megatech'",v.lat,v.lon),audit(db,user.id,'fixed_location_confirmed','megatech')]);return json({ok:true})}
  if(p==='/api/staff'&&m==='GET'){if(!allow(user,'admin'))return fail('Sem permissão',403);return json({items:(await sql(db,'SELECT id,username,display_name,role,active FROM users ORDER BY display_name').all()).results})}
  if(p==='/api/staff'&&m==='POST'){
   if(!allow(user,'admin'))return fail('Sem permissão',403);const v=await body(req);
-  if(!['driver','base'].includes(v.role)||!requireText(v.username,80)||!requireText(v.display_name,120)||!requireText(v.password,200)||v.password.length<14)return fail('Cadastro inválido');
+  if(!['driver','base'].includes(v.role)||!requireText(v.username,80)||!requireText(v.display_name,120)||!/^\d{8}$/.test(v.password||''))return fail('Cadastro inválido: use um PIN de exatamente 8 números');
   const salt=id(),uid=id();await db.batch([sql(db,'INSERT INTO users VALUES (?,?,?,?,?,?,1,?)',uid,v.username,v.display_name,v.role,salt,await passHash(v.password,salt),now()),audit(db,user.id,'staff_created',uid)]);return json({id:uid},201);
  }
  if(p==='/api/services'&&m==='GET'){
