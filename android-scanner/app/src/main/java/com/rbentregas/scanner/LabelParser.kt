@@ -4,6 +4,7 @@ import java.text.Normalizer
 
 data class Parcel(val id: String, val recipient: String, val street: String, val cep: String, val city: String) {
     val address: String get() = "$street, $city, PR, $cep"
+    val houseNumber: String? get() = Regex("(?:,|\\s)\\s*(\\d{1,6})\\b").find(street)?.groupValues?.get(1)
 }
 
 /** Conservative parser for the printed upper portion of a Boticário/Pizzattolog label.
