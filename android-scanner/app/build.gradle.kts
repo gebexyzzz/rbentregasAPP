@@ -15,4 +15,5 @@ dependencies {
     implementation("androidx.camera:camera-view:$camera")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.core:core:1.15.0")
 }
