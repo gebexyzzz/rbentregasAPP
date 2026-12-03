@@ -8,6 +8,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
@@ -16,6 +19,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.widget.*
+import android.view.Gravity
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -39,7 +43,59 @@ class MainActivity:ComponentActivity(){
  private fun toast(message:String){main.post{Toast.makeText(this,message,Toast.LENGTH_LONG).show()}}
  private fun task(call:()->Unit){Thread{try{call()}catch(e:Exception){toast(e.message?:"Falha de conexão")}}.start()}
  private fun login(){reset("Acesso do funcionário");val username=field("Usuário");val password=field("Senha",true);root.addView(username);root.addView(password);button("ENTRAR"){task{val r=api.request("/login","POST",JSONObject().put("username",username.text.toString()).put("password",password.text.toString()));if(r.getJSONObject("user").getString("role")!="driver")error("Acesso reservado aos entregadores");api.storeToken(r.getString("token"),r.getJSONObject("user").getString("id"));OfflineQueue.schedule(this);main.post{home()}}}}
- private fun home(){reset("Minha operação");root.addView(label("Use o aplicativo com o veículo parado. Geocodificação e novas rotas exigem conexão.",15f));root.addView(label("Operações aguardando sincronização: ${OfflineQueue(this).count()}",16f));button("SINCRONIZAR PENDÊNCIAS"){OfflineQueue.schedule(this);toast("Sincronização agendada. Confira o contador depois.")};button("INICIAR EXPEDIENTE"){if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.POST_NOTIFICATIONS)) else beginShift()};button("ESCANEAR ENTREGAS"){if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.CAMERA),10) else startActivity(Intent(this,ScannerActivity::class.java))};button("FINALIZAR E GERAR ROTA"){generate()};button("VER MINHAS PARADAS"){stops()};button("MEUS SERVIÇOS E HISTÓRICO"){services()};button("AVISOS"){notices()};button("COMUNICAÇÃO / PEDIR AJUDA"){messages()};button("ENCERRAR EXPEDIENTE"){endShift(false)};button("SAIR"){endShift(true)}}
+ private fun panel(color:Int=0xff181818.toInt(),stroke:Int=0xff353535.toInt())=GradientDrawable().apply{setColor(color);cornerRadius=18f;setStroke(1,stroke)}
+ private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
+ private fun dashText(value:String,size:Float=16f,color:Int=white,bold:Boolean=false)=label(value,size).apply{setTextColor(color);if(bold)typeface=Typeface.DEFAULT_BOLD}
+ private fun actionTile(icon:String,title:String,primary:Boolean=false,onTap:()->Unit)=LinearLayout(this).apply{
+  orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(8,14,8,14);background=panel(if(primary)yellow else 0xff1b1b1b.toInt())
+  val fg=if(primary)bg else white
+  addView(dashText(icon,28f,if(primary)bg else yellow,true));addView(dashText(title,15f,fg,true).apply{gravity=Gravity.CENTER})
+  setOnClickListener{onTap()}
+ }
+ private fun routeCard(stop:JSONObject,position:Int)=LinearLayout(this).apply{
+  orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(14,12,14,12);background=panel()
+  val number=dashText(position.toString(),18f,bg,true).apply{gravity=Gravity.CENTER;background=panel(if(stop.optString("status")=="done")0xff31b655.toInt() else yellow)}
+  addView(number,LinearLayout.LayoutParams(dp(38),dp(38)))
+  val info=LinearLayout(this@MainActivity).apply{orientation=LinearLayout.VERTICAL;setPadding(12,0,4,0)}
+  val title=if(stop.isNull("recipient")||stop.optString("recipient").isBlank())stop.optString("company_name") else stop.optString("recipient")
+  info.addView(dashText(title,16f,white,true));val address=if(stop.optString("kind")=="pickup")stop.optString("pickup_address") else stop.optString("delivery_address")
+  info.addView(dashText(if(stop.optBoolean("locked"))"Destino liberado após a coleta" else address,13f,0xffc5c5c5.toInt()))
+  addView(info,LinearLayout.LayoutParams(0,-2,1f));addView(dashText("›",27f,yellow))
+  setOnClickListener{stops()}
+ }
+ private fun navigateNext(){task{val items=api.request("/routes").getJSONArray("items");val pending=OfflineQueue(this).pendingServices();val next=(0 until items.length()).map{items.getJSONObject(it)}.firstOrNull{it.optString("status")=="pending"&&!it.optBoolean("locked")&&it.optString("service_id") !in pending}?:throw IllegalStateException("Nenhuma parada pronta para navegação");val lat=next.getDouble("lat");val lon=next.getDouble("lon");main.post{val waze=Intent(Intent.ACTION_VIEW,Uri.parse("https://waze.com/ul?ll=$lat,$lon&navigate=yes"));try{startActivity(waze)}catch(_:Exception){startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:$lat,$lon?q=$lat,$lon")))}}}}
+ private fun home(){renderDashboard(null,false);task{try{val items=api.request("/routes").getJSONArray("items");OfflineQueue(this).cacheRoute(items);main.post{renderDashboard(items,false)}}catch(_:IOException){val cached=OfflineQueue(this).cachedRoute();main.post{renderDashboard(cached,true)}}}}
+ private fun renderDashboard(items:org.json.JSONArray?,offline:Boolean){
+  root.removeAllViews()
+  val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(12,4,12,12);background=panel(bg,yellow)}
+  head.addView(ImageView(this).apply{setImageResource(R.drawable.rb_logo);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(90)))
+  root.addView(head,LinearLayout.LayoutParams(-1,-2))
+  root.addView(dashText("Minha rota de hoje",28f,white,true))
+  val date=java.text.SimpleDateFormat("EEE, dd/MM",java.util.Locale("pt","BR")).format(java.util.Date())
+  val count=items?.let{(0 until it.length()).count{index->it.getJSONObject(index).optString("status")=="pending"&&!it.getJSONObject(index).optBoolean("locked")}}?:0
+  root.addView(dashText("$date   |   $count paradas pendentes",16f,0xffcccccc.toInt()))
+  root.addView(dashText(if(offline)"Sem conexão · rota salva no aparelho" else "GPS compartilhado apenas durante o expediente",14f,if(offline)0xffff7777.toInt() else 0xff82dc96.toInt()))
+  val grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  val first=LinearLayout(this);val second=LinearLayout(this)
+  fun add(row:LinearLayout,view:View){row.addView(view,LinearLayout.LayoutParams(0,dp(126),1f).apply{setMargins(0,0,dp(8),dp(8))})}
+  add(first,actionTile("▥","Escanear entregas",true){if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.CAMERA),10) else startActivity(Intent(this,ScannerActivity::class.java))})
+  add(first,actionTile("⌁","Gerar melhor rota"){generate()})
+  add(second,actionTile("➤","Abrir Waze"){navigateNext()})
+  add(second,actionTile("▣","Finalizar entrega"){stops()})
+  grid.addView(first);grid.addView(second);root.addView(grid)
+  root.addView(dashText("Paradas da rota",22f,white,true))
+  if(items==null)root.addView(dashText("Carregando paradas…",15f,0xffaaaaaa.toInt()))
+  else if(items.length()==0)root.addView(dashText("Ainda não há rota calculada para você.",15f,0xffaaaaaa.toInt()))
+  else for(i in 0 until items.length()){val card=routeCard(items.getJSONObject(i),i+1);root.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})}
+  button("VER ROTA E NAVEGAR"){stops()}
+  root.addView(dashText("Operações aguardando sincronização: ${OfflineQueue(this).count()}",14f,0xffbbbbbb.toInt()))
+  val nav=LinearLayout(this).apply{gravity=Gravity.CENTER;setPadding(0,12,0,8)}
+  for((title,action) in listOf<Pair<String,()->Unit>>("Início" to {home()},"Scanner" to {startActivity(Intent(this,ScannerActivity::class.java))},"Rotas" to {stops()},"Perfil" to {profile()})){
+   nav.addView(dashText(title,14f,if(title=="Início")yellow else white).apply{gravity=Gravity.CENTER;setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(54),1f))
+  }
+  root.addView(nav)
+ }
+ private fun profile(){reset("Meu perfil");button("INÍCIO"){home()};button("MEUS SERVIÇOS E HISTÓRICO"){services()};button("AVISOS"){notices()};button("COMUNICAÇÃO / PEDIR AJUDA"){messages()};button("SINCRONIZAR PENDÊNCIAS"){OfflineQueue.schedule(this);toast("Sincronização agendada")};button("INICIAR EXPEDIENTE"){if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.POST_NOTIFICATIONS)) else beginShift()};button("ENCERRAR EXPEDIENTE"){endShift(false)};button("SAIR"){endShift(true)}}
  private fun endShift(logout:Boolean){stopService(Intent(this,TrackingService::class.java));task{try{api.request("/shifts/end","POST",JSONObject());toast("Expediente encerrado no servidor")}catch(e:IOException){OfflineQueue(this).enqueue(JSONObject().put("kind","shift_end").put("event_id",UUID.randomUUID().toString()));toast("GPS desligado. Encerramento aguardando sincronização")}finally{if(logout){api.logout();main.post{login()}}}}}
  private fun beginShift(){task{api.request("/shifts/start","POST",JSONObject());main.post{ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java))};toast("Expediente iniciado. Compartilhamento de localização ativo.")}}
  private fun lastLocation():Pair<Double,Double>?{if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED&&ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return null;val manager=getSystemService(LOCATION_SERVICE) as LocationManager;val loc=manager.getProviders(true).mapNotNull{manager.getLastKnownLocation(it)}.maxByOrNull{it.time};return loc?.let{Pair(it.latitude,it.longitude)}}
